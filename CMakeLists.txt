@@ -88,6 +88,7 @@ if(RISK_ENABLE_TESTS)
         tests/test_phase4.cpp
         tests/test_phase5.cpp
         tests/test_phase6.cpp
+        tests/test_extensions.cpp
     )
 
     target_link_libraries(risk_analytics_tests

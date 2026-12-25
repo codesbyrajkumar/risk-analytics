@@ -37,6 +37,8 @@ struct CliOptions {
     std::size_t rolling_window{120u};
     risk_analytics::ReturnType return_type{risk_analytics::ReturnType::Simple};
     risk_analytics::DataSourceType source_type{risk_analytics::DataSourceType::Synthetic};
+    risk_analytics::SimulationDistribution distribution{risk_analytics::SimulationDistribution::Gaussian};
+    double student_t_df{5.0};
     bool generate_sample_data{false};
     bool show_help{false};
 };
@@ -46,19 +48,21 @@ void print_usage() {
         << "RiskAnalytics v" << risk_analytics::engine_version() << " - High-Performance Financial Risk Engine\n\n"
         << "Usage: risk_analytics_cli [options]\n\n"
         << "Options:\n"
-        << "  --csv <path>              Input historical/synthetic prices CSV\n"
-        << "  --weights <w1,w2,...>     Comma-separated portfolio weights (default: equal weight)\n"
-        << "  --portfolio-value <val>   Total portfolio value in USD (default: 1000000)\n"
-        << "  --scenarios <N>           Monte Carlo scenario count (default: 100000)\n"
-        << "  --horizon <days>          Risk horizon in trading days (default: 1)\n"
-        << "  --threads <T>             OpenMP threads, 0 = auto (default: 0)\n"
-        << "  --seed <S>                Deterministic RNG seed (default: 20261226)\n"
-        << "  --window <W>              Rolling backtest window (default: 120)\n"
-        << "  --return-type <simple|log> Return convention (default: simple)\n"
+        << "  --csv <path>                   Input historical/synthetic prices CSV\n"
+        << "  --weights <w1,w2,...>          Comma-separated portfolio weights (default: equal weight)\n"
+        << "  --portfolio-value <val>        Total portfolio value in USD (default: 1000000)\n"
+        << "  --scenarios <N>                Monte Carlo scenario count (default: 100000)\n"
+        << "  --horizon <days>               Risk horizon in trading days (default: 1)\n"
+        << "  --threads <T>                  OpenMP threads, 0 = auto (default: 0)\n"
+        << "  --seed <S>                     Deterministic RNG seed (default: 20261226)\n"
+        << "  --window <W>                   Rolling backtest window (default: 120)\n"
+        << "  --return-type <simple|log>     Return convention (default: simple)\n"
         << "  --source-type <historical|synthetic> Data provenance label (default: synthetic)\n"
-        << "  --output-dir <dir>        Directory for CSV reports (default: data/reports)\n"
-        << "  --generate-sample-data    Generate 500-day correlated synthetic CSV and exit\n"
-        << "  --help                    Show this help message\n";
+        << "  --distribution <gaussian|student-t> Monte Carlo distribution (default: gaussian)\n"
+        << "  --df <nu>                      Student-t degrees of freedom > 2 (default: 5.0)\n"
+        << "  --output-dir <dir>             Directory for CSV reports (default: data/reports)\n"
+        << "  --generate-sample-data         Generate 520-day correlated synthetic CSV and exit\n"
+        << "  --help                         Show this help message\n";
 }
 
 std::vector<double> parse_weights(const std::string& raw) {
@@ -118,6 +122,17 @@ CliOptions parse_args(int argc, char** argv) {
             } else {
                 throw std::invalid_argument("Invalid --source-type: " + val);
             }
+        } else if (arg == "--distribution") {
+            const std::string val = require_val(arg);
+            if (val == "gaussian") {
+                opts.distribution = risk_analytics::SimulationDistribution::Gaussian;
+            } else if (val == "student-t") {
+                opts.distribution = risk_analytics::SimulationDistribution::StudentT;
+            } else {
+                throw std::invalid_argument("Invalid --distribution: " + val);
+            }
+        } else if (arg == "--df") {
+            opts.student_t_df = std::stod(require_val(arg));
         } else if (arg == "--output-dir") {
             opts.output_dir = require_val(arg);
         } else if (arg == "--generate-sample-data") {
@@ -134,7 +149,6 @@ void generate_synthetic_market_csv(const std::filesystem::path& output_path, std
         std::filesystem::create_directories(output_path.parent_path());
     }
 
-    const std::vector<std::string> assets{"EQ_US", "EQ_TECH", "EQ_INTL", "BOND_IG", "GOLD"};
     Eigen::VectorXd mu(5);
     mu << 0.00035, 0.00050, 0.00025, 0.00010, 0.00020;
 
@@ -285,6 +299,8 @@ int main(int argc, char** argv) {
         mc_cfg.seed = opts.seed;
         mc_cfg.num_threads = opts.threads;
         mc_cfg.store_simulated_returns = true;
+        mc_cfg.distribution = opts.distribution;
+        mc_cfg.student_t_df = opts.student_t_df;
 
         report.monte_carlo = risk_analytics::run_monte_carlo_simulation(
             stats.mean_returns,

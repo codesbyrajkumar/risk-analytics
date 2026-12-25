@@ -8,6 +8,17 @@
 
 namespace risk_analytics {
 
+namespace {
+
+double safe_term(std::size_t count, double prob) noexcept {
+    if (count == 0u) {
+        return 0.0;
+    }
+    return static_cast<double>(count) * std::log(prob);
+}
+
+}
+
 KupiecTestResult compute_kupiec_pof_test(
     std::size_t num_observations,
     std::size_t num_exceptions,
@@ -52,6 +63,76 @@ KupiecTestResult compute_kupiec_pof_test(
     return result;
 }
 
+ChristoffersenTestResult compute_christoffersen_test(
+    const std::vector<bool>& exceptions,
+    double confidence_level) {
+    if (exceptions.size() < 2u) {
+        throw std::invalid_argument("Christoffersen test requires at least 2 observations");
+    }
+    if (!std::isfinite(confidence_level) || confidence_level <= 0.0 || confidence_level >= 1.0) {
+        throw std::invalid_argument("Confidence level must be strictly between 0 and 1");
+    }
+
+    std::size_t total_exceptions = exceptions[0] ? 1u : 0u;
+    std::size_t n00 = 0u;
+    std::size_t n01 = 0u;
+    std::size_t n10 = 0u;
+    std::size_t n11 = 0u;
+
+    for (std::size_t t = 1u; t < exceptions.size(); ++t) {
+        const bool prev = exceptions[t - 1u];
+        const bool curr = exceptions[t];
+        if (curr) {
+            ++total_exceptions;
+        }
+        if (!prev && !curr) {
+            ++n00;
+        } else if (!prev && curr) {
+            ++n01;
+        } else if (prev && !curr) {
+            ++n10;
+        } else {
+            ++n11;
+        }
+    }
+
+    const std::size_t total_transitions = n00 + n01 + n10 + n11;
+    const double pi0 = (n00 + n01 > 0u) ? static_cast<double>(n01) / static_cast<double>(n00 + n01) : 0.0;
+    const double pi1 = (n10 + n11 > 0u) ? static_cast<double>(n11) / static_cast<double>(n10 + n11) : 0.0;
+    const double pi = static_cast<double>(n01 + n11) / static_cast<double>(total_transitions);
+
+    const double log_l0 = safe_term(n00 + n10, 1.0 - pi) + safe_term(n01 + n11, pi);
+    const double log_l1 = safe_term(n00, 1.0 - pi0) + safe_term(n01, pi0) +
+                          safe_term(n10, 1.0 - pi1) + safe_term(n11, pi1);
+
+    const double lr_ind = std::max(0.0, -2.0 * (log_l0 - log_l1));
+    const double p_ind = std::erfc(std::sqrt(lr_ind * 0.5));
+
+    const KupiecTestResult kupiec = compute_kupiec_pof_test(
+        exceptions.size(),
+        total_exceptions,
+        confidence_level);
+
+    const double lr_cc = std::max(0.0, kupiec.lr_statistic + lr_ind);
+    const double p_cc = std::exp(-0.5 * lr_cc);
+
+    ChristoffersenTestResult result;
+    result.n00 = n00;
+    result.n01 = n01;
+    result.n10 = n10;
+    result.n11 = n11;
+    result.pi0 = pi0;
+    result.pi1 = pi1;
+    result.pi = pi;
+    result.lr_independence = lr_ind;
+    result.p_value_independence = p_ind;
+    result.reject_independence_at_5pct = (p_ind < 0.05);
+    result.lr_conditional_coverage = lr_cc;
+    result.p_value_conditional_coverage = p_cc;
+    result.reject_conditional_coverage_at_5pct = (p_cc < 0.05);
+    return result;
+}
+
 BacktestResult run_rolling_var_backtest(
     const std::vector<std::string>& return_dates,
     const Eigen::VectorXd& portfolio_returns,
@@ -75,6 +156,8 @@ BacktestResult run_rolling_var_backtest(
     const std::size_t num_tests = total_len - rolling_window;
     std::vector<BacktestPoint> timeline;
     timeline.reserve(num_tests);
+    std::vector<bool> exception_flags;
+    exception_flags.reserve(num_tests);
 
     std::size_t exceptions = 0u;
     const Eigen::Index window_len = static_cast<Eigen::Index>(rolling_window);
@@ -103,6 +186,7 @@ BacktestResult run_rolling_var_backtest(
         if (is_exc) {
             ++exceptions;
         }
+        exception_flags.push_back(is_exc);
 
         BacktestPoint point;
         point.date = return_dates[t];
@@ -118,6 +202,9 @@ BacktestResult run_rolling_var_backtest(
     result.confidence_level = confidence_level;
     result.rolling_window = rolling_window;
     result.kupiec = compute_kupiec_pof_test(num_tests, exceptions, confidence_level);
+    if (exception_flags.size() >= 2u) {
+        result.christoffersen = compute_christoffersen_test(exception_flags, confidence_level);
+    }
     result.timeline = std::move(timeline);
     return result;
 }

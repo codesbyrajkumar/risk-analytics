@@ -1,0 +1,4 @@
+scenario,type,start_date,end_date,num_days,portfolio_return,pnl_amount,loss_amount,stressed_value,max_drawdown
+Uniform -15% Crash,Hypothetical,,,1,-0.150000,-150000.00,150000.00,850000.00,0.150000
+3-Sigma Downside Shock,Hypothetical,,,1,-0.032965,-32964.72,32964.72,967035.28,0.032965
+Worst 10-Day Historical,Historical,2025-03-26,2025-04-08,10,-0.104914,-104914.45,104914.45,895085.55,0.104914

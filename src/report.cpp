@@ -19,6 +19,13 @@ std::string return_type_label(ReturnType type) {
     return (type == ReturnType::Simple) ? "Simple" : "Log";
 }
 
+std::string distribution_label(const MonteCarloResult& mc) {
+    if (mc.distribution == SimulationDistribution::StudentT) {
+        return "Student-t (df=" + std::to_string(mc.student_t_df) + ")";
+    }
+    return "Gaussian";
+}
+
 std::ofstream open_csv_or_throw(const std::filesystem::path& path) {
     std::ofstream file(path);
     if (!file.is_open()) {
@@ -73,6 +80,7 @@ void print_terminal_report(std::ostream& out, const FullRiskReport& report, cons
         print_row("Monte Carlo", report.monte_carlo.risk_measures[1]);
     }
     out << "Monte Carlo Config: " << report.monte_carlo.num_scenarios << " scenarios, "
+        << distribution_label(report.monte_carlo) << ", "
         << report.monte_carlo.threads_used << " thread(s), seed=" << report.monte_carlo.seed << "\n\n";
 
     out << "--- Marginal & Component Risk Contribution (95% Parametric VaR) --------\n";
@@ -116,15 +124,17 @@ void print_terminal_report(std::ostream& out, const FullRiskReport& report, cons
     }
     out << '\n';
 
-    out << "--- Rolling VaR Backtesting (95%, Kupiec POF) --------------------------\n";
+    out << "--- Rolling VaR Backtesting (95%, Kupiec POF & Christoffersen CC) ------\n";
     auto print_bt = [&](const std::string& label, const BacktestResult& bt) {
-        out << std::left << std::setw(14) << label
+        out << std::left << std::setw(12) << label
             << "Obs=" << bt.kupiec.num_observations
             << " Exc=" << bt.kupiec.num_exceptions
-            << " Rate=" << std::setprecision(2) << (bt.kupiec.observed_exception_rate * 100.0) << "%"
-            << " LR=" << std::setprecision(4) << bt.kupiec.lr_statistic
-            << " p=" << std::setprecision(4) << bt.kupiec.p_value
-            << " [" << (bt.kupiec.reject_null_at_5pct ? "REJECT" : "PASS") << "]\n";
+            << " (" << std::setprecision(2) << (bt.kupiec.observed_exception_rate * 100.0) << "%)"
+            << " | POF p=" << std::setprecision(4) << bt.kupiec.p_value
+            << " [" << (bt.kupiec.reject_null_at_5pct ? "REJECT" : "PASS") << "]"
+            << " | IND p=" << bt.christoffersen.p_value_independence
+            << " | CC p=" << bt.christoffersen.p_value_conditional_coverage
+            << " [" << (bt.christoffersen.reject_conditional_coverage_at_5pct ? "REJECT" : "PASS") << "]\n";
     };
     print_bt("Historical", report.backtest_historical_95);
     print_bt("Parametric", report.backtest_parametric_95);

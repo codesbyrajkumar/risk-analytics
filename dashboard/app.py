@@ -9,6 +9,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CLI = REPO_ROOT / "build-release" / "risk_analytics_cli"
 DEFAULT_REPORTS = REPO_ROOT / "data" / "reports"
 DEFAULT_BENCH = REPO_ROOT / "data" / "benchmark_results.csv"
+DEFAULT_REAL_CSV = REPO_ROOT / "data" / "real_historical_prices.csv"
+DEFAULT_SYNTH_CSV = REPO_ROOT / "data" / "sample_synthetic_prices.csv"
 
 st.set_page_config(page_title="RiskAnalytics Dashboard", layout="wide")
 st.title("RiskAnalytics — High-Performance Financial Risk Engine")
@@ -20,6 +22,26 @@ bench_path = Path(st.sidebar.text_input("Benchmark CSV", str(DEFAULT_BENCH)))
 if DEFAULT_CLI.exists():
     st.sidebar.divider()
     st.sidebar.header("Run C++ Engine Live")
+
+    available_datasets = {}
+    if DEFAULT_REAL_CSV.exists():
+        available_datasets["Real Historical (SPY/QQQ/EFA/TLT/GLD)"] = (
+            DEFAULT_REAL_CSV,
+            "historical",
+            "0.30,0.25,0.15,0.20,0.10",
+            250,
+        )
+    available_datasets["Synthetic 5-Asset Stress"] = (
+        DEFAULT_SYNTH_CSV,
+        "synthetic",
+        "",
+        120,
+    )
+
+    dataset_choice = st.sidebar.selectbox("Market Dataset", list(available_datasets.keys()))
+    csv_path, source_type, default_weights, default_window = available_datasets[dataset_choice]
+
+    weights_input = st.sidebar.text_input("Weights (blank = equal)", value=default_weights)
     portfolio_value = st.sidebar.number_input(
         "Portfolio Value ($)",
         min_value=10000.0,
@@ -27,6 +49,21 @@ if DEFAULT_CLI.exists():
         value=1000000.0,
         step=100000.0,
     )
+    distribution = st.sidebar.radio(
+        "Monte Carlo Distribution",
+        ["gaussian", "student-t"],
+        horizontal=True,
+    )
+    student_t_df = 5.0
+    if distribution == "student-t":
+        student_t_df = st.sidebar.slider(
+            "Student-t Degrees of Freedom (nu)",
+            min_value=2.5,
+            max_value=30.0,
+            value=5.0,
+            step=0.5,
+        )
+
     scenarios = st.sidebar.select_slider(
         "Monte Carlo Scenarios",
         options=[10000, 50000, 100000, 200000, 500000, 1000000],
@@ -40,6 +77,10 @@ if DEFAULT_CLI.exists():
     if st.sidebar.button("Run RiskAnalytics CLI", type="primary", width="stretch"):
         cmd = [
             str(DEFAULT_CLI),
+            "--csv",
+            str(csv_path),
+            "--source-type",
+            source_type,
             "--portfolio-value",
             str(portfolio_value),
             "--scenarios",
@@ -48,13 +89,22 @@ if DEFAULT_CLI.exists():
             str(horizon),
             "--threads",
             str(threads),
+            "--window",
+            str(default_window),
             "--return-type",
             return_type,
+            "--distribution",
+            distribution,
+            "--df",
+            str(student_t_df),
             "--seed",
             str(int(seed)),
             "--output-dir",
             str(report_dir),
         ]
+        if weights_input.strip():
+            cmd.extend(["--weights", weights_input.strip()])
+
         with st.spinner("Running C++20 RiskAnalytics engine..."):
             proc = subprocess.run(
                 cmd,
@@ -64,7 +114,11 @@ if DEFAULT_CLI.exists():
                 check=False,
             )
         if proc.returncode == 0:
-            st.sidebar.success("Simulation complete.")
+            st.sidebar.success(
+                f"Simulation complete ({distribution}"
+                + (f", df={student_t_df}" if distribution == "student-t" else "")
+                + ")."
+            )
         else:
             st.sidebar.error(proc.stderr or "CLI execution failed.")
 
@@ -191,12 +245,17 @@ with tab_backtest:
     bt_file = bt_hist_path if method_choice == "Historical" else bt_param_path
     if bt_file.exists():
         bt_df = pd.read_csv(bt_file)
-        exceptions_df = bt_df[bt_df["is_exception"] == 1]
-        st.metric(
+        exc_series = bt_df["is_exception"].astype(int)
+        exceptions_df = bt_df[exc_series == 1]
+        n11 = int(((exc_series.shift(1) == 1) & (exc_series == 1)).sum())
+
+        m1, m2 = st.columns(2)
+        m1.metric(
             "VaR Exceptions",
             f"{len(exceptions_df)} / {len(bt_df)}",
             f"{100.0 * len(exceptions_df) / max(1, len(bt_df)):.2f}%",
         )
+        m2.metric("Consecutive Breaches (n11)", str(n11))
 
         fig_bt = go.Figure()
         fig_bt.add_trace(

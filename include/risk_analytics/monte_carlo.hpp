@@ -9,6 +9,11 @@
 
 namespace risk_analytics {
 
+enum class SimulationDistribution {
+    Gaussian,
+    StudentT
+};
+
 struct CholeskyResult {
     Eigen::MatrixXd lower_factor;
     bool was_regularized{false};
@@ -22,6 +27,8 @@ struct MonteCarloConfig {
     int num_threads{0};
     double cholesky_regularization_floor{1e-10};
     bool store_simulated_returns{false};
+    SimulationDistribution distribution{SimulationDistribution::Gaussian};
+    double student_t_df{5.0};
 };
 
 struct MonteCarloResult {
@@ -30,6 +37,8 @@ struct MonteCarloResult {
     std::uint64_t seed{0};
     int threads_used{1};
     bool covariance_regularized{false};
+    SimulationDistribution distribution{SimulationDistribution::Gaussian};
+    double student_t_df{0.0};
     double simulated_mean_return{0.0};
     double simulated_volatility{0.0};
     std::vector<RiskMeasure> risk_measures;

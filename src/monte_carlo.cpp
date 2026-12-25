@@ -98,6 +98,10 @@ MonteCarloResult run_monte_carlo_simulation(
     if (!mean_returns.allFinite() || !weights.allFinite()) {
         throw std::invalid_argument("Mean returns and weights must be finite");
     }
+    if (config.distribution == SimulationDistribution::StudentT &&
+        (!std::isfinite(config.student_t_df) || config.student_t_df <= 2.0)) {
+        throw std::invalid_argument("Student-t degrees of freedom must be finite and strictly greater than 2");
+    }
 
     const CholeskyResult cholesky = compute_cholesky_factor(
         covariance_matrix,
@@ -109,6 +113,10 @@ MonteCarloResult run_monte_carlo_simulation(
 
     const Eigen::RowVectorXd scaled_mean = (mean_returns * h).transpose();
     const Eigen::MatrixXd scaled_lower_t = (cholesky.lower_factor * sqrt_h).transpose();
+
+    const bool use_student_t = (config.distribution == SimulationDistribution::StudentT);
+    const double df = config.student_t_df;
+    const double df_minus_2 = df - 2.0;
 
     const int max_threads = std::max(1, omp_get_max_threads());
     const int threads_used = (config.num_threads > 0) ? config.num_threads : max_threads;
@@ -130,10 +138,12 @@ MonteCarloResult run_monte_carlo_simulation(
 
             std::mt19937_64 rng(derive_chunk_seed(config.seed, static_cast<std::uint64_t>(chunk)));
             std::normal_distribution<double> normal(0.0, 1.0);
+            std::chi_squared_distribution<double> chi_sq(use_student_t ? df : 3.0);
 
             for (Eigen::Index r = 0; r < block_rows; ++r) {
+                const double scale = use_student_t ? std::sqrt(df_minus_2 / chi_sq(rng)) : 1.0;
                 for (Eigen::Index c = 0; c < num_assets; ++c) {
-                    z_block(r, c) = normal(rng);
+                    z_block(r, c) = normal(rng) * scale;
                 }
             }
 
@@ -161,6 +171,8 @@ MonteCarloResult run_monte_carlo_simulation(
     result.seed = config.seed;
     result.threads_used = threads_used;
     result.covariance_regularized = cholesky.was_regularized;
+    result.distribution = config.distribution;
+    result.student_t_df = use_student_t ? df : 0.0;
     result.simulated_mean_return = mean_sim;
     result.simulated_volatility = vol_sim;
 
