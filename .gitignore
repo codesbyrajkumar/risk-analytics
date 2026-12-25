@@ -1,0 +1,8 @@
+build/
+build-*/
+.vscode/
+.cache/
+__pycache__/
+*.pyc
+.venv/
+*.csv.tmpdashboard/.venv/

@@ -1,0 +1,43 @@
+name: RiskAnalytics CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libeigen3-dev
+
+      - name: Configure and Build Release
+        run: |
+          cmake -S . -B build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DRISK_ENABLE_TESTS=ON \
+            -DRISK_ENABLE_BENCHMARKS=ON \
+            -DRISK_ENABLE_NATIVE_ARCH=OFF
+          cmake --build build-release -j
+
+      - name: Run Release Tests and CLI Smoke Check
+        run: |
+          ctest --test-dir build-release --output-on-failure
+          ./build-release/risk_analytics_cli --scenarios 25000 --threads 2 --output-dir build-release/reports
+
+      - name: Configure, Build, and Test ASan + UBSan
+        run: |
+          cmake -S . -B build-san -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DRISK_ENABLE_SANITIZERS=ON \
+            -DRISK_ENABLE_TESTS=ON \
+            -DRISK_ENABLE_BENCHMARKS=OFF
+          cmake --build build-san -j
+          ctest --test-dir build-san --output-on-failure
